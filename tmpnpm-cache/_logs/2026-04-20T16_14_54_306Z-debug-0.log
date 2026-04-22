@@ -1,0 +1,13 @@
+0 verbose cli C:\Program Files\nodejs\node.exe C:\Users\jauha\AppData\Roaming\npm\node_modules\npm\bin\npm-cli.js
+1 info using npm@11.4.2
+2 info using node@v22.16.0
+3 silly config load:file:C:\Users\jauha\AppData\Roaming\npm\node_modules\npm\npmrc
+4 warn Unknown env config "template". This will stop working in the next major version of npm.
+5 silly config load:file:C:\Users\jauha\OneDrive\Desktop\family-tree\frontend\.npmrc
+6 silly config load:file:C:\Users\jauha\.npmrc
+7 silly config load:file:C:\Users\jauha\AppData\Roaming\npm\etc\npmrc
+8 verbose title npm run dev
+9 verbose argv "run" "dev"
+10 verbose logfile logs-max:10 dir:C:\Users\jauha\OneDrive\Desktop\family-tree\tmpnpm-cache\_logs\2026-04-20T16_14_54_306Z-
+11 verbose logfile C:\Users\jauha\OneDrive\Desktop\family-tree\tmpnpm-cache\_logs\2026-04-20T16_14_54_306Z-debug-0.log
+12 silly logfile done cleaning log files
