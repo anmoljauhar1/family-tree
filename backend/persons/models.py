@@ -3,23 +3,6 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
-class Marriage(models.Model):
-    """Model to track marriages between two people"""
-    person1 = models.ForeignKey('Person', on_delete=models.CASCADE, related_name='marriages_as_person1')
-    person2 = models.ForeignKey('Person', on_delete=models.CASCADE, related_name='marriages_as_person2')
-    marriage_date = models.DateField(null=True, blank=True)
-    marriage_place = models.CharField(max_length=200, blank=True)
-    divorce_date = models.DateField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        unique_together = ('person1', 'person2')
-        verbose_name_plural = 'Marriages'
-
-    def __str__(self):
-        return f"{self.person1.name} & {self.person2.name}"
-
 class Person(models.Model):
     GENDER_CHOICES = (
         ('M', 'Male'),
@@ -51,6 +34,10 @@ class Person(models.Model):
                                related_name='children_as_father')
     mother = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True,
                                related_name='children_as_mother')
+    spouse = models.OneToOneField('self', on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name='spouse_of')
+    marriage_date = models.DateField(null=True, blank=True)
+    marriage_place = models.CharField(max_length=200, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -60,7 +47,7 @@ class Person(models.Model):
 
     def clean(self):
         # Ownership validation - ensure all family members belong to same user
-        for field in ['father', 'mother']:
+        for field in ['father', 'mother', 'spouse']:
             related = getattr(self, field)
             if related and related.user != self.user:
                 raise ValidationError({field: f"{field.capitalize()} must belong to the same user."})
@@ -68,6 +55,8 @@ class Person(models.Model):
         # Self-reference validation
         if self.father == self or self.mother == self:
             raise ValidationError("A person cannot be their own parent.")
+        if self.spouse == self:
+            raise ValidationError("A person cannot be their own spouse.")
         
         # Death date validation - only required if person is deceased
         if not self.is_alive and not self.death_date:
@@ -80,10 +69,35 @@ class Person(models.Model):
 
     def save(self, *args, **kwargs):
         self.full_clean()
+        is_new = self.pk is None
+        old_spouse_id = None if is_new else Person.objects.filter(pk=self.pk).values_list('spouse_id', flat=True).first()
+        
         try:
             super().save(*args, **kwargs)
         except Exception as e:
             raise ValidationError(f"Error saving person: {str(e)}")
+        
+        # Handle bidirectional spouse relationship
+        if self.spouse_id != old_spouse_id:
+            # Remove old spouse link if changed
+            if old_spouse_id:
+                try:
+                    old_spouse = Person.objects.get(pk=old_spouse_id)
+                    if old_spouse.spouse_id == self.pk:
+                        old_spouse.spouse = None
+                        old_spouse.save(update_fields=['spouse'])
+                except Person.DoesNotExist:
+                    pass
+            
+            # Create new spouse link if spouse exists
+            if self.spouse_id:
+                try:
+                    spouse = Person.objects.get(pk=self.spouse_id)
+                    if spouse.spouse_id != self.pk:
+                        spouse.spouse = self
+                        spouse.save(update_fields=['spouse'])
+                except Person.DoesNotExist:
+                    pass
                 
     def __str__(self):
         return self.name
@@ -97,19 +111,6 @@ class Person(models.Model):
     def get_children(self):
         from django.db.models import Q
         return Person.objects.filter(Q(father=self) | Q(mother=self)).distinct()
-
-    def get_spouses(self):
-        """Get all spouses (current and past) through Marriage model"""
-        marriages = Marriage.objects.filter(
-            models.Q(person1=self) | models.Q(person2=self)
-        )
-        spouses = set()
-        for marriage in marriages:
-            if marriage.person1 == self:
-                spouses.add(marriage.person2)
-            else:
-                spouses.add(marriage.person1)
-        return list(spouses)
 
     def get_age(self):
         if not self.date_of_birth:

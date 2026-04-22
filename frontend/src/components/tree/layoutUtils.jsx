@@ -7,7 +7,7 @@ export function buildFamilyTree(persons) {
   const edges = [];
   const personMap = new Map(); // id -> nodeId
   const childrenMap = new Map(); // parentId -> [childIds]
-  const spouseMap = new Map(); // personId -> [spouseIds]
+  const spouseMap = new Map(); // personId -> spouseId (bidirectional)
 
   // Create nodes and maps
   persons.forEach((person) => {
@@ -20,7 +20,6 @@ export function buildFamilyTree(persons) {
       data: person,
     });
     childrenMap.set(person.id, []);
-    spouseMap.set(person.id, []);
   });
 
   // Build parent-child and spouse relationships
@@ -33,14 +32,12 @@ export function buildFamilyTree(persons) {
         childrenMap.get(person.mother).push(person.id);
       }
     }
-    
-    // Handle multiple spouses
-    if (person.spouses && Array.isArray(person.spouses)) {
-      person.spouses.forEach(spouse => {
-        if (personMap.has(spouse.id)) {
-          spouseMap.get(person.id).push(spouse.id);
-        }
-      });
+    if (person.spouse && personMap.has(person.spouse)) {
+      // Make spouse relationship bidirectional for layout
+      spouseMap.set(person.id, person.spouse);
+      if (!spouseMap.has(person.spouse)) {
+        spouseMap.set(person.spouse, person.id);
+      }
     }
   });
 
@@ -87,21 +84,12 @@ export function buildFamilyTree(persons) {
 
     for (const id of ids) {
       if (paired.has(id)) continue;
-      const spouseIds = spouseMap.get(id) || [];
-      
-      // Find first spouse that's in this generation
-      let foundSpouse = false;
-      for (const spouseId of spouseIds) {
-        if (ids.includes(spouseId) && !paired.has(spouseId)) {
-          pairs.push([id, spouseId]);
-          paired.add(id);
-          paired.add(spouseId);
-          foundSpouse = true;
-          break;
-        }
-      }
-      
-      if (!foundSpouse) {
+      const spouseId = spouseMap.get(id);
+      if (spouseId && ids.includes(spouseId) && !paired.has(spouseId)) {
+        pairs.push([id, spouseId]);
+        paired.add(id);
+        paired.add(spouseId);
+      } else {
         singles.push(id);
       }
     }
@@ -155,7 +143,7 @@ export function buildFamilyTree(persons) {
     }
   }
 
-  // Create edges for father, mother, spouses
+  // Create edges for father, mother, spouse
   persons.forEach((person) => {
     const sourceId = personMap.get(person.id);
     if (person.father && personMap.has(person.father)) {
@@ -176,24 +164,18 @@ export function buildFamilyTree(persons) {
         style: { stroke: '#ec4899', strokeWidth: 2 },
       });
     }
-    
-    // Handle multiple spouses
-    if (person.spouses && Array.isArray(person.spouses)) {
-      person.spouses.forEach(spouse => {
-        if (personMap.has(spouse.id)) {
-          const [idA, idB] = [person.id, spouse.id].sort((a, b) => a - b);
-          const edgeId = `edge-spouse-${idA}-${idB}`;
-          if (!edges.some(e => e.id === edgeId)) {
-            edges.push({
-              id: edgeId,
-              source: personMap.get(idA),
-              target: personMap.get(idB),
-              type: 'straight',
-              style: { stroke: '#8b5cf6', strokeWidth: 2, strokeDasharray: '5,5' },
-            });
-          }
-        }
-      });
+    if (person.spouse && personMap.has(person.spouse)) {
+      const [idA, idB] = [person.id, person.spouse].sort((a, b) => a - b);
+      const edgeId = `edge-spouse-${idA}-${idB}`;
+      if (!edges.some(e => e.id === edgeId)) {
+        edges.push({
+          id: edgeId,
+          source: personMap.get(idA),
+          target: personMap.get(idB),
+          type: 'straight',
+          style: { stroke: '#8b5cf6', strokeWidth: 2, strokeDasharray: '5,5' },
+        });
+      }
     }
   });
 

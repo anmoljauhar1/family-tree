@@ -4,8 +4,8 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from django.contrib.auth.models import User
-from django.db.models import Count, Q
-from .models import Person, Marriage
+from django.db.models import Count
+from .models import Person
 from .serializers import PersonSerializer, RegisterSerializer, UserSerializer
 from .permissions import IsOwner
 
@@ -37,7 +37,7 @@ class PersonViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         return Person.objects.filter(user=self.request.user).select_related(
-            'father', 'mother'
+            'father', 'mother', 'spouse'
         )
 
     def perform_create(self, serializer):
@@ -128,81 +128,3 @@ class PersonViewSet(viewsets.ModelViewSet):
                 {'error': str(e)},
                 status=status.HTTP_400_BAD_REQUEST
             )
-
-    @action(detail=True, methods=['post'])
-    def add_spouse(self, request, pk=None):
-        """Add a marriage/spouse relationship"""
-        person = self.get_object()
-        spouse_id = request.data.get('spouse_id')
-        marriage_date = request.data.get('marriage_date')
-        marriage_place = request.data.get('marriage_place', '')
-        
-        if not spouse_id:
-            return Response({'error': 'spouse_id is required'}, status=status.HTTP_400_BAD_REQUEST)
-        
-        try:
-            spouse = Person.objects.get(id=spouse_id, user=request.user)
-        except Person.DoesNotExist:
-            return Response({'error': 'Spouse not found'}, status=status.HTTP_404_NOT_FOUND)
-        
-        if person.id == spouse.id:
-            return Response({'error': 'Cannot marry yourself'}, status=status.HTTP_400_BAD_REQUEST)
-        
-        # Create marriage (avoid duplicates by ensuring person1.id < person2.id)
-        if person.id < spouse.id:
-            marriage, created = Marriage.objects.get_or_create(
-                person1=person,
-                person2=spouse,
-                defaults={'marriage_date': marriage_date, 'marriage_place': marriage_place}
-            )
-        else:
-            marriage, created = Marriage.objects.get_or_create(
-                person1=spouse,
-                person2=person,
-                defaults={'marriage_date': marriage_date, 'marriage_place': marriage_place}
-            )
-        
-        if created:
-            return Response({'message': 'Marriage added successfully', 'marriage_id': marriage.id}, 
-                          status=status.HTTP_201_CREATED)
-        else:
-            return Response({'message': 'Marriage already exists', 'marriage_id': marriage.id}, 
-                          status=status.HTTP_200_OK)
-
-    @action(detail=True, methods=['post'])
-    def remove_spouse(self, request, pk=None):
-        """Remove a marriage relationship"""
-        person = self.get_object()
-        marriage_id = request.data.get('marriage_id')
-        
-        if not marriage_id:
-            return Response({'error': 'marriage_id is required'}, status=status.HTTP_400_BAD_REQUEST)
-        
-        try:
-            marriage = Marriage.objects.get(id=marriage_id)
-            if marriage.person1 != person and marriage.person2 != person:
-                return Response({'error': 'Not authorized'}, status=status.HTTP_403_FORBIDDEN)
-            marriage.delete()
-            return Response({'message': 'Marriage removed successfully'}, status=status.HTTP_200_OK)
-        except Marriage.DoesNotExist:
-            return Response({'error': 'Marriage not found'}, status=status.HTTP_404_NOT_FOUND)
-
-    @action(detail=True, methods=['post'])
-    def divorce(self, request, pk=None):
-        """Mark a marriage as divorced"""
-        person = self.get_object()
-        marriage_id = request.data.get('marriage_id')
-        divorce_date = request.data.get('divorce_date')
-        
-        if not marriage_id:
-            return Response({'error': 'marriage_id is required'}, status=status.HTTP_400_BAD_REQUEST)
-        
-        try:
-            marriage = Marriage.objects.get(id=marriage_id)
-            if marriage.person1 != person and marriage.person2 != person:
-                return Response({'error': 'Not authorized'}, status=status.HTTP_403_FORBIDDEN)
-            marriage.divorce_date = divorce_date
-            marriage.save()
-            return Response({'message': 'Divorce recorded successfully'}, status=status.HTTP_200_OK)
-        except Marriage.DoesNotExist:
-            return Response({'error': 'Marriage not found'}, status=status.HTTP_404_NOT_FOUND)
