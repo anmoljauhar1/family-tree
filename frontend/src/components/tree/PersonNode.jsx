@@ -1,7 +1,7 @@
 import { Handle, Position } from 'reactflow';
 
 export default function PersonNode({ data }) {
-  const birthYear = data.date_of_birth ? new Date(data.date_of_birth).getFullYear() : '';
+  const birthYear = data.date_of_birth ? data.date_of_birth.slice(0, 4) : '';
   const bloodColor = {
     'A+': 'bg-green-100 text-green-800', 'A-': 'bg-green-100 text-green-800',
     'B+': 'bg-blue-100 text-blue-800', 'B-': 'bg-blue-100 text-blue-800',
@@ -11,8 +11,10 @@ export default function PersonNode({ data }) {
   }[data.blood_group] || 'bg-gray-100 text-gray-800';
 
   return (
-    <div className="bg-white dark:bg-gray-800 rounded-xl shadow-lg border border-gray-200 dark:border-gray-700 overflow-hidden w-56 sm:w-60 transition hover:shadow-xl">
-      <Handle type="target" position={Position.Top} className="w-3 h-3 bg-gray-400" />
+    <div className={`bg-white dark:bg-gray-800 rounded-xl shadow-lg border border-gray-200 dark:border-gray-700 overflow-hidden w-56 sm:w-60 transition hover:shadow-xl ${data.isFocused ? 'ring-4 ring-blue-500' : ''}`}>
+      <Handle id="parents" type="target" position={Position.Top} className="w-3 h-3 bg-gray-400" />
+      <Handle id="spouse-left" type="target" position={Position.Left} className="opacity-0" />
+      <Handle id="spouse-right" type="source" position={Position.Right} className="opacity-0" />
       <div className="flex p-3">
         <div className="flex-shrink-0 mr-3">
           {data.photo_url ? (
@@ -33,7 +35,7 @@ export default function PersonNode({ data }) {
           </span>
         </div>
       </div>
-      <Handle type="source" position={Position.Bottom} className="w-3 h-3 bg-gray-400" />
+      <Handle id="children" type="source" position={Position.Bottom} className="w-3 h-3 bg-gray-400" />
     </div>
   );
 }

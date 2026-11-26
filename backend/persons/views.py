@@ -1,3 +1,5 @@
+from collections import defaultdict, deque
+
 from rest_framework import viewsets, generics, status, serializers
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.decorators import action
@@ -16,7 +18,7 @@ class RegisterView(generics.CreateAPIView):
     
     def create(self, request, *args, **kwargs):
         try:
-            response = super().create(request, *args, **kwargs)
+            super().create(request, *args, **kwargs)
             return Response(
                 {'message': 'Registration successful. Please login.'},
                 status=status.HTTP_201_CREATED
@@ -28,6 +30,12 @@ class MeView(APIView):
     permission_classes = [IsAuthenticated]
     def get(self, request):
         serializer = UserSerializer(request.user)
+        return Response(serializer.data)
+
+    def patch(self, request):
+        serializer = UserSerializer(request.user, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
         return Response(serializer.data)
 
 class PersonViewSet(viewsets.ModelViewSet):
@@ -42,22 +50,6 @@ class PersonViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
-
-    def create(self, request, *args, **kwargs):
-        try:
-            return super().create(request, *args, **kwargs)
-        except serializers.ValidationError as e:
-            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
-
-    def update(self, request, *args, **kwargs):
-        try:
-            return super().update(request, *args, **kwargs)
-        except serializers.ValidationError as e:
-            return Response(e.detail, status=status.HTTP_400_BAD_REQUEST)
-        except Exception as e:
-            return Response({'detail': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
     @action(detail=False, methods=['get'])
     def dashboard_stats(self, request):
@@ -74,24 +66,27 @@ class PersonViewSet(viewsets.ModelViewSet):
         oldest = persons.filter(date_of_birth__isnull=False).order_by('date_of_birth').first()
         youngest = persons.filter(date_of_birth__isnull=False).order_by('-date_of_birth').first()
 
-        # Optimized generation depth
-        depth_cache = {}
-        def get_depth(person):
-            if not person:
-                return 0
-            if person.id in depth_cache:
-                return depth_cache[person.id]
-            father_depth = get_depth(person.father)
-            mother_depth = get_depth(person.mother)
-            depth = 1 + max(father_depth, mother_depth)
-            depth_cache[person.id] = depth
-            return depth
+        members = {pk: (father, mother) for pk, father, mother in
+                   persons.values_list('pk', 'father_id', 'mother_id')}
+        children = defaultdict(list)
+        remaining_parents = {}
+        for pk, parents in members.items():
+            parent_ids = set(parents) & members.keys()
+            remaining_parents[pk] = len(parent_ids)
+            for parent_id in parent_ids:
+                children[parent_id].append(pk)
 
+        ready = deque(pk for pk, remaining in remaining_parents.items() if remaining == 0)
+        depth = dict.fromkeys(members, 1)
         max_depth = 0
-        for p in persons:
-            depth = get_depth(p)
-            if depth > max_depth:
-                max_depth = depth
+        while ready:
+            pk = ready.popleft()
+            max_depth = max(max_depth, depth[pk])
+            for child_id in children[pk]:
+                depth[child_id] = max(depth[child_id], depth[pk] + 1)
+                remaining_parents[child_id] -= 1
+                if remaining_parents[child_id] == 0:
+                    ready.append(child_id)
 
         stats = {
             'total_members': total,

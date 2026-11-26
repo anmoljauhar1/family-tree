@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
+import { getApiErrorMessage } from '../services/apiErrors';
 
 export default function Register() {
   const [formData, setFormData] = useState({
@@ -38,18 +39,9 @@ export default function Register() {
         password: formData.password,
         password2: formData.password2
       });
-      navigate('/dashboard');
+      navigate('/Home');
     } catch (err) {
-      console.error('Registration error:', err);
-      const errorMsg = err.response?.data?.username?.[0] || 
-                       err.response?.data?.email?.[0] ||
-                       err.response?.data?.password?.[0] ||
-                       err.response?.data?.password2?.[0] ||
-                       err.response?.data?.detail ||
-                       err.response?.data?.non_field_errors?.[0] ||
-                       err.message || 
-                       'Registration failed';
-      setError(errorMsg);
+      setError(getApiErrorMessage(err, 'Could not register. Please try again.'));
     } finally {
       setLoading(false);
     }

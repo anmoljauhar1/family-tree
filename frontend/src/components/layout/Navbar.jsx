@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth } from '../../context/useAuth';
 import { Menu, X, LogOut, Home, User, Settings, Info, Mail, Search, ChevronDown } from 'lucide-react';
 
 export default function Navbar() {
@@ -17,12 +17,8 @@ export default function Navbar() {
 
   const handleSearch = (e) => {
     e.preventDefault();
-    // Implement search functionality (e.g., navigate to search results)
-    console.log('Searching for:', searchQuery);
-    // You can add a search page or filter family members
-    if (searchQuery.trim()) {
-      navigate(`/dashboard?search=${encodeURIComponent(searchQuery)}`);
-    }
+    const query = searchQuery.trim();
+    navigate({ pathname: '/Home', search: query ? new URLSearchParams({ search: query }).toString() : '' });
     setSearchQuery('');
     setIsMenuOpen(false);
   };
@@ -40,7 +36,7 @@ export default function Navbar() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex justify-between items-center h-16">
           {/* Logo */}
-          <Link to="/dashboard" className="flex items-center space-x-2">
+          <Link to="/Home" className="flex items-center space-x-2">
             <span className="text-2xl">🌳</span>
             <span className="font-bold text-gray-900 dark:text-white text-lg hidden sm:inline">
               Family Tree

@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
 import { useNavigate, Link } from 'react-router-dom';
+import { getApiErrorMessage } from '../services/apiErrors';
 
 export default function Login() {
   const [username, setUsername] = useState('');
@@ -16,12 +17,9 @@ export default function Login() {
     setError('');
     try {
       await login({ username, password });
-      navigate('/dashboard');
+      navigate('/Home');
     } catch (err) {
-      const errorMsg = err.response?.data?.detail || 
-                       err.response?.data?.non_field_errors?.[0] ||
-                       'Login failed. Please check your credentials.';
-      setError(errorMsg);
+      setError(getApiErrorMessage(err, 'Could not sign in. Please check your credentials.'));
     } finally {
       setLoading(false);
     }
@@ -39,7 +37,7 @@ export default function Login() {
         </div>
         
         {error && (
-          <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 px-4 py-3 rounded-lg mb-6">
+          <div role="alert" className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-400 px-4 py-3 rounded-lg mb-6">
             <p className="font-semibold text-sm">Login Error</p>
             <p className="text-sm mt-1">{error}</p>
           </div>

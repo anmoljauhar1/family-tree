@@ -1,5 +1,5 @@
-import { useMemo, useState, useCallback } from 'react';
-import ReactFlow, { Background, Controls, MiniMap, ReactFlowProvider, useReactFlow } from 'reactflow';
+import { useEffect, useMemo, useState, useCallback } from 'react';
+import ReactFlow, { Background, MiniMap, ReactFlowProvider, useNodesInitialized, useReactFlow, applyNodeChanges } from 'reactflow';
 import 'reactflow/dist/style.css';
 import { Lock, Unlock, ZoomIn, ZoomOut, Maximize2 } from 'lucide-react';
 import PersonNode from './PersonNode';
@@ -7,20 +7,35 @@ import { buildFamilyTree } from './layoutUtils';
 
 const nodeTypes = { personNode: PersonNode };
 
-function FamilyTreeContent({ persons }) {
-  const { nodes, edges } = useMemo(
-    () => buildFamilyTree(persons),
-    [persons]
-  );
-  
-  const { fitView, zoomIn, zoomOut } = useReactFlow();
-  const [isLocked, setIsLocked] = useState(false);
-  const [isNodeDraggable, setIsNodeDraggable] = useState(true);
+function FamilyTreeContent({ persons, focusedPerson, onClearFocus }) {
+  const layout = useMemo(() => buildFamilyTree(persons), [persons]);
+  const [tree, setTree] = useState(() => ({ layout, nodes: layout.nodes }));
+  if (tree.layout !== layout) setTree({ layout, nodes: layout.nodes });
 
-  const handleLockToggle = useCallback(() => {
-    setIsLocked(!isLocked);
-    setIsNodeDraggable(!isNodeDraggable);
-  }, [isLocked, isNodeDraggable]);
+  const handleNodeChanges = useCallback(changes => {
+    setTree(current => ({ ...current, nodes: applyNodeChanges(changes, current.nodes) }));
+  }, []);
+
+  const { fitView, zoomIn, zoomOut } = useReactFlow();
+  const nodesReady = useNodesInitialized();
+  const focusedId = focusedPerson ? `person-${focusedPerson.id}` : null;
+  const displayedNodes = useMemo(() => {
+    if (!focusedId) return tree.nodes;
+    return tree.nodes.map(node => node.id === focusedId
+      ? { ...node, data: { ...node.data, isFocused: true } }
+      : node);
+  }, [tree.nodes, focusedId]);
+
+  useEffect(() => {
+    if (!focusedPerson || !nodesReady || !layout.nodes.some(node => node.id === focusedId)) return;
+    const frame = requestAnimationFrame(() => {
+      fitView({ nodes: [{ id: focusedId }], duration: 300, padding: 0.25, maxZoom: 1.15 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [fitView, focusedId, focusedPerson, layout, nodesReady]);
+
+  const [isLocked, setIsLocked] = useState(false);
+  const handleLockToggle = () => setIsLocked(locked => !locked);
 
   const handleZoomIn = useCallback(() => {
     zoomIn({ duration: 300 });
@@ -37,17 +52,20 @@ function FamilyTreeContent({ persons }) {
   const handleResetView = useCallback(() => {
     fitView({ duration: 300, padding: 0.2 });
     setIsLocked(false);
-    setIsNodeDraggable(true);
-  }, [fitView]);
+    onClearFocus();
+  }, [fitView, onClearFocus]);
 
   return (
-    <div className="w-full h-full bg-gray-50 dark:bg-gray-900">
+    <div className="relative w-full h-full bg-gray-50 dark:bg-gray-900">
       <ReactFlow
-        nodes={nodes.map(node => ({
-          ...node,
-          draggable: !isLocked && isNodeDraggable
-        }))}
-        edges={edges}
+        nodes={displayedNodes}
+        onNodesChange={handleNodeChanges}
+        nodesDraggable={!isLocked}
+        nodesConnectable={false}
+        deleteKeyCode={null}
+        zoomOnDoubleClick={!isLocked}
+        zoomOnPinch={!isLocked}
+        edges={layout.edges}
         nodeTypes={nodeTypes}
         fitView
         attributionPosition="bottom-left"
@@ -58,12 +76,11 @@ function FamilyTreeContent({ persons }) {
         panOnScroll={false}
       >
         <Background color="#ccc" gap={12} />
-        <Controls position="bottom-right" />
         <MiniMap />
       </ReactFlow>
 
       {/* Custom Controls Toolbar */}
-      <div className="absolute bottom--100 right-25 flex gap-2 bg-white dark:bg-gray-800 rounded-lg shadow-lg p-2 border border-gray-200 dark:border-gray-700">
+      <div className="absolute top-3 right-3 z-10 flex gap-2 bg-white dark:bg-gray-800 rounded-lg shadow-lg p-2 border border-gray-200 dark:border-gray-700">
         {/* Lock Button */}
         <button
           onClick={handleLockToggle}
@@ -127,10 +144,10 @@ function FamilyTreeContent({ persons }) {
   );
 }
 
-export default function FamilyTree({ persons }) {
+export default function FamilyTree({ persons, focusedPerson, onClearFocus }) {
   return (
     <ReactFlowProvider>
-      <FamilyTreeContent persons={persons} />
+      <FamilyTreeContent persons={persons} focusedPerson={focusedPerson} onClearFocus={onClearFocus} />
     </ReactFlowProvider>
   );
 }

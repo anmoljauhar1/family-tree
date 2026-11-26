@@ -1,183 +1,96 @@
 export function buildFamilyTree(persons) {
-  if (!Array.isArray(persons) || persons.length === 0) {
-    return { nodes: [], edges: [] };
-  }
-
-  const nodes = [];
+  const people = Array.isArray(persons) ? persons : [];
+  const nodes = people.map(person => ({
+    id: `person-${person.id}`,
+    type: 'personNode',
+    position: { x: 0, y: 0 },
+    data: person,
+  }));
+  const byId = new Map(nodes.map(node => [node.data.id, node]));
+  const generation = new Map(people.map(person => [person.id, 0]));
+  const children = new Map(people.map(person => [person.id, []]));
+  const parentCount = new Map();
+  const spouses = new Map();
   const edges = [];
-  const personMap = new Map(); // id -> nodeId
-  const childrenMap = new Map(); // parentId -> [childIds]
-  const spouseMap = new Map(); // personId -> spouseId (bidirectional)
 
-  // Create nodes and maps
-  persons.forEach((person) => {
-    const nodeId = `person-${person.id}`;
-    personMap.set(person.id, nodeId);
-    nodes.push({
-      id: nodeId,
-      type: 'personNode',
-      position: { x: 0, y: 0 },
-      data: person,
-    });
-    childrenMap.set(person.id, []);
-  });
-
-  // Build parent-child and spouse relationships
-  persons.forEach((person) => {
-    if (person.father && personMap.has(person.father)) {
-      childrenMap.get(person.father).push(person.id);
-    }
-    if (person.mother && personMap.has(person.mother)) {
-      if (!childrenMap.get(person.mother).includes(person.id)) {
-        childrenMap.get(person.mother).push(person.id);
-      }
-    }
-    if (person.spouse && personMap.has(person.spouse)) {
-      // Make spouse relationship bidirectional for layout
-      spouseMap.set(person.id, person.spouse);
-      if (!spouseMap.has(person.spouse)) {
-        spouseMap.set(person.spouse, person.id);
-      }
-    }
-  });
-
-  // Find root persons (no parents)
-  let rootPersons = persons.filter(p => !p.father && !p.mother).map(p => p.id);
-  if (rootPersons.length === 0) rootPersons = [persons[0]?.id];
-
-  // Assign generations using BFS
-  const generationMap = new Map();
-  const queue = [...rootPersons];
-  rootPersons.forEach(id => generationMap.set(id, 0));
-  while (queue.length) {
-    const current = queue.shift();
-    const currentGen = generationMap.get(current);
-    const children = childrenMap.get(current) || [];
-    children.forEach(child => {
-      if (!generationMap.has(child) || generationMap.get(child) > currentGen + 1) {
-        generationMap.set(child, currentGen + 1);
-        queue.push(child);
-      }
-    });
-  }
-
-  // Group by generation
-  const genGroups = new Map();
-  persons.forEach(p => {
-    const gen = generationMap.get(p.id) ?? 0;
-    if (!genGroups.has(gen)) genGroups.set(gen, []);
-    genGroups.get(gen).push(p.id);
-  });
-
-  const VERTICAL_SPACING = 280;
-  const HORIZONTAL_SPACING = 320;
-  const SPOUSE_OFFSET = 140; // half distance between spouses
-
-  // Position nodes generation by generation
-  for (let gen = 0; gen < genGroups.size; gen++) {
-    const ids = genGroups.get(gen) || [];
-    
-    // Separate into spouse pairs and singles
-    const paired = new Set();
-    const singles = [];
-    const pairs = [];
-
-    for (const id of ids) {
-      if (paired.has(id)) continue;
-      const spouseId = spouseMap.get(id);
-      if (spouseId && ids.includes(spouseId) && !paired.has(spouseId)) {
-        pairs.push([id, spouseId]);
-        paired.add(id);
-        paired.add(spouseId);
-      } else {
-        singles.push(id);
-      }
-    }
-
-    let currentX = 0;
-    // Position spouse pairs
-    for (const [p1, p2] of pairs) {
-      const node1Id = personMap.get(p1);
-      const node2Id = personMap.get(p2);
-      const node1 = nodes.find(n => n.id === node1Id);
-      const node2 = nodes.find(n => n.id === node2Id);
-      if (node1 && node2) {
-        const centerX = currentX;
-        node1.position = { x: centerX - SPOUSE_OFFSET, y: gen * VERTICAL_SPACING };
-        node2.position = { x: centerX + SPOUSE_OFFSET, y: gen * VERTICAL_SPACING };
-        currentX += HORIZONTAL_SPACING;
-      }
-    }
-
-    // Position singles
-    for (let i = 0; i < singles.length; i++) {
-      const id = singles[i];
-      const nodeId = personMap.get(id);
-      const node = nodes.find(n => n.id === nodeId);
-      if (node) {
-        node.position = { x: currentX, y: gen * VERTICAL_SPACING };
-        currentX += HORIZONTAL_SPACING;
-      }
-    }
-  }
-
-  // Adjust children positions to be centered under their parents (optional but looks better)
-  for (const person of persons) {
-    const childId = person.id;
-    const childNodeId = personMap.get(childId);
-    const childNode = nodes.find(n => n.id === childNodeId);
-    if (!childNode) continue;
-
-    const parentX = [];
-    if (person.father && personMap.has(person.father)) {
-      const fatherNode = nodes.find(n => n.id === personMap.get(person.father));
-      if (fatherNode) parentX.push(fatherNode.position.x);
-    }
-    if (person.mother && personMap.has(person.mother)) {
-      const motherNode = nodes.find(n => n.id === personMap.get(person.mother));
-      if (motherNode) parentX.push(motherNode.position.x);
-    }
-    if (parentX.length > 0) {
-      const avgX = parentX.reduce((a, b) => a + b, 0) / parentX.length;
-      childNode.position.x = avgX;
-    }
-  }
-
-  // Create edges for father, mother, spouse
-  persons.forEach((person) => {
-    const sourceId = personMap.get(person.id);
-    if (person.father && personMap.has(person.father)) {
+  for (const person of people) {
+    const parents = new Set();
+    for (const [role, color] of [['father', '#3b82f6'], ['mother', '#ec4899']]) {
+      const parent = byId.get(person[role]);
+      if (!parent || parent.data.id === person.id) continue;
+      parents.add(parent.data.id);
       edges.push({
-        id: `edge-father-${person.father}-${person.id}`,
-        source: personMap.get(person.father),
-        target: sourceId,
+        id: `edge-${role}-${parent.data.id}-${person.id}`,
+        source: parent.id,
+        target: byId.get(person.id).id,
+        sourceHandle: 'children',
+        targetHandle: 'parents',
         type: 'smoothstep',
-        style: { stroke: '#3b82f6', strokeWidth: 2 },
+        style: { stroke: color, strokeWidth: 2 },
       });
     }
-    if (person.mother && personMap.has(person.mother)) {
-      edges.push({
-        id: `edge-mother-${person.mother}-${person.id}`,
-        source: personMap.get(person.mother),
-        target: sourceId,
-        type: 'smoothstep',
-        style: { stroke: '#ec4899', strokeWidth: 2 },
-      });
+    parentCount.set(person.id, parents.size);
+    for (const id of parents) children.get(id).push(person.id);
+
+    if (byId.has(person.spouse) && person.spouse !== person.id &&
+        !spouses.has(person.id) && !spouses.has(person.spouse)) {
+      spouses.set(person.id, person.spouse);
+      spouses.set(person.spouse, person.id);
     }
-    if (person.spouse && personMap.has(person.spouse)) {
-      const [idA, idB] = [person.id, person.spouse].sort((a, b) => a - b);
-      const edgeId = `edge-spouse-${idA}-${idB}`;
-      if (!edges.some(e => e.id === edgeId)) {
-        edges.push({
-          id: edgeId,
-          source: personMap.get(idA),
-          target: personMap.get(idB),
-          type: 'straight',
-          style: { stroke: '#8b5cf6', strokeWidth: 2, strokeDasharray: '5,5' },
-        });
+  }
+
+  // Process each child after all known parents, so the longest line determines its row.
+  const ready = people.filter(person => parentCount.get(person.id) === 0).map(person => person.id);
+  for (let index = 0; index < ready.length; index++) {
+    const id = ready[index];
+    for (const child of children.get(id)) {
+      generation.set(child, Math.max(generation.get(child), generation.get(id) + 1));
+      const remaining = parentCount.get(child) - 1;
+      parentCount.set(child, remaining);
+      if (remaining === 0) ready.push(child);
+    }
+  }
+
+  // Align partners when moving one to the other's row leaves every child below them.
+  for (const [id, spouseId] of spouses) {
+    const spouseRow = generation.get(spouseId);
+    if (generation.get(id) < spouseRow &&
+        children.get(id).every(child => generation.get(child) > spouseRow)) {
+      generation.set(id, spouseRow);
+    }
+  }
+
+  const rows = new Map();
+  for (const node of nodes) {
+    const row = generation.get(node.data.id);
+    if (!rows.has(row)) rows.set(row, new Set());
+    rows.get(row).add(node.data.id);
+  }
+
+  for (const [row, remaining] of rows) {
+    let column = 0;
+    for (const id of remaining) {
+      byId.get(id).position = { x: column++ * 300, y: row * 240 };
+      const spouseId = spouses.get(id);
+      if (remaining.delete(spouseId)) {
+        byId.get(spouseId).position = { x: column++ * 300, y: row * 240 };
       }
     }
-  });
+  }
+
+  for (const [id, spouseId] of spouses) {
+    if (id > spouseId) continue;
+    const pair = [byId.get(id), byId.get(spouseId)].sort((a, b) => a.position.x - b.position.x);
+    edges.push({
+      id: `edge-spouse-${id}-${spouseId}`,
+      source: pair[0].id,
+      target: pair[1].id,
+      sourceHandle: 'spouse-right',
+      targetHandle: 'spouse-left',
+      type: 'straight',
+      style: { stroke: '#8b5cf6', strokeWidth: 2, strokeDasharray: '5,5' },
+    });
+  }
 
   return { nodes, edges };
 }

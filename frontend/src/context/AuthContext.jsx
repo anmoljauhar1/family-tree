@@ -1,124 +1,94 @@
-import { createContext, useState, useContext, useEffect } from 'react';
-import { login as apiLogin, register as apiRegister, fetchCurrentUser } from '../services/api';
-import axios from 'axios';
+import { useEffect, useRef, useState } from 'react';
+import { AuthContext } from './useAuth';
+import {
+  clearSession, fetchCurrentUser, getSessionId, login as apiLogin,
+  register as apiRegister, SESSION_STORAGE_KEY, startSession, updateCurrentUser
+} from '../services/api';
 
-const AuthContext = createContext();
-
-export const AuthProvider = ({ children }) => {
+export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-
-  const refreshToken = async () => {
-    const refresh = localStorage.getItem('refresh_token');
-    if (!refresh) {
-      logout();
-      throw new Error('No refresh token');
-    }
-    try {
-      const res = await axios.post('http://localhost:8000/api/token/refresh/', { refresh });
-      localStorage.setItem('access_token', res.data.access);
-      return res.data.access;
-    } catch (err) {
-      logout();
-      throw err;
-    }
-  };
-
-  // Setup axios interceptor for token refresh
-  useEffect(() => {
-    const interceptor = axios.interceptors.response.use(
-      response => response,
-      async error => {
-        const originalRequest = error.config;
-        if (error.response?.status === 401 && !originalRequest._retry) {
-          originalRequest._retry = true;
-          try {
-            await refreshToken();
-            originalRequest.headers.Authorization = `Bearer ${localStorage.getItem('access_token')}`;
-            return axios(originalRequest);
-          } catch (refreshError) {
-            return Promise.reject(refreshError);
-          }
-        }
-        return Promise.reject(error);
-      }
-    );
-    return () => axios.interceptors.response.eject(interceptor);
-  }, []);
+  const [loading, setLoading] = useState(() => Boolean(getSessionId()));
+  const sessionId = useRef(getSessionId());
 
   useEffect(() => {
-    const token = localStorage.getItem('access_token');
-    if (token) {
-      fetchCurrentUser()
-        .then((res) => {
-          setUser(res.data);
-          setError(null);
-        })
-        .catch((err) => {
-          console.error('Failed to fetch user:', err);
-          localStorage.removeItem('access_token');
-          localStorage.removeItem('refresh_token');
-          setUser(null);
-        })
-        .finally(() => setLoading(false));
-    } else {
+    let controller;
+    const restoreUser = id => {
+      controller?.abort();
+      if (!id) return;
+      controller = new AbortController();
+      const { signal } = controller;
+      fetchCurrentUser({ signal })
+        .then(({ data }) => { if (!signal.aborted && id === getSessionId()) setUser(data); })
+        .catch(() => { if (!signal.aborted && id === getSessionId()) setUser(null); })
+        .finally(() => { if (!signal.aborted && id === getSessionId()) setLoading(false); });
+    };
+    const expire = () => {
+      controller?.abort();
+      sessionId.current = undefined;
+      setUser(null);
       setLoading(false);
-    }
+    };
+    const syncSession = event => {
+      if (event.storageArea !== localStorage ||
+          ![null, SESSION_STORAGE_KEY, 'refresh_token'].includes(event.key)) return;
+      const id = getSessionId();
+      if (id === sessionId.current) return;
+      sessionId.current = id;
+      setUser(null);
+      setLoading(Boolean(id));
+      restoreUser(id);
+    };
+
+    window.addEventListener('family-tree-session-expired', expire);
+    window.addEventListener('storage', syncSession);
+    restoreUser(sessionId.current);
+
+    return () => {
+      controller?.abort();
+      window.removeEventListener('family-tree-session-expired', expire);
+      window.removeEventListener('storage', syncSession);
+    };
   }, []);
 
-  const register = async (credentials) => {
+  const login = async credentials => {
+    const { data } = await apiLogin(credentials);
+    const id = startSession(data);
+    sessionId.current = id;
     try {
-      setError(null);
-      await apiRegister(credentials);
-      // Registration successful, now login
-      const loginRes = await apiLogin({ username: credentials.username, password: credentials.password });
-      localStorage.setItem('access_token', loginRes.data.access);
-      localStorage.setItem('refresh_token', loginRes.data.refresh);
-      const userRes = await fetchCurrentUser();
-      setUser(userRes.data);
-      return true;
-    } catch (err) {
-      const errorMsg = err.response?.data?.detail || err.message || 'Registration failed';
-      setError(errorMsg);
-      throw err;
+      const response = await fetchCurrentUser();
+      setUser(response.data);
+    } catch (error) {
+      if (getSessionId() === id) {
+        clearSession();
+        sessionId.current = undefined;
+        setUser(null);
+      }
+      throw error;
+    } finally {
+      if (sessionId.current === id || !sessionId.current) setLoading(false);
     }
   };
 
-  const login = async (credentials) => {
-    try {
-      setError(null);
-      const res = await apiLogin(credentials);
-      localStorage.setItem('access_token', res.data.access);
-      localStorage.setItem('refresh_token', res.data.refresh);
-      const userRes = await fetchCurrentUser();
-      setUser(userRes.data);
-      return true;
-    } catch (err) {
-      const errorMsg = err.response?.data?.detail || err.message || 'Login failed';
-      setError(errorMsg);
-      throw err;
-    }
+  const register = async credentials => {
+    await apiRegister(credentials);
+    await login({ username: credentials.username, password: credentials.password });
   };
 
   const logout = () => {
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('refresh_token');
+    clearSession();
+    sessionId.current = undefined;
     setUser(null);
-    setError(null);
+    setLoading(false);
+  };
+
+  const updateUser = async fields => {
+    const { data } = await updateCurrentUser(fields);
+    setUser(data);
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, register, logout, loading, error }}>
+    <AuthContext.Provider value={{ user, login, register, logout, loading, updateUser }}>
       {children}
     </AuthContext.Provider>
   );
-};
-
-export const useAuth = () => {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within AuthProvider');
-  }
-  return context;
-};
+}

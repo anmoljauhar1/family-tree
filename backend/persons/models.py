@@ -1,4 +1,4 @@
-from django.db import models
+from django.db import models, transaction
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.utils import timezone
@@ -46,59 +46,66 @@ class Person(models.Model):
         ordering = ['name']
 
     def clean(self):
-        # Ownership validation - ensure all family members belong to same user
-        for field in ['father', 'mother', 'spouse']:
-            related = getattr(self, field)
-            if related and related.user != self.user:
+        family = Person.objects.filter(user_id=self.user_id)
+        for field in ('father', 'mother', 'spouse'):
+            related_id = getattr(self, f'{field}_id')
+            if related_id is not None and not family.filter(pk=related_id).exists():
                 raise ValidationError({field: f"{field.capitalize()} must belong to the same user."})
         
-        # Self-reference validation
-        if self.father == self or self.mother == self:
-            raise ValidationError("A person cannot be their own parent.")
-        if self.spouse == self:
-            raise ValidationError("A person cannot be their own spouse.")
-        
+        if self.pk:
+            parents = {
+                pk: (father, mother) for pk, father, mother in
+                family.values_list('pk', 'father_id', 'mother_id')
+            }
+            for field in ('father', 'mother'):
+                pending = [getattr(self, f'{field}_id')]
+                visited = {None}
+                while pending:
+                    parent_id = pending.pop()
+                    if parent_id == self.pk:
+                        raise ValidationError({field: "This parent would create an ancestry cycle."})
+                    if parent_id not in visited:
+                        visited.add(parent_id)
+                        pending.extend(parents.get(parent_id, ()))
+
+        if self.spouse_id is not None:
+            if self.spouse_id == self.pk:
+                raise ValidationError({'spouse': "A person cannot be their own spouse."})
+            partner_id = family.filter(pk=self.spouse_id).values_list('spouse_id', flat=True).first()
+            incoming = Person.objects.filter(spouse_id=self.spouse_id).exclude(pk=self.pk)
+            occupied = partner_id not in (None, self.pk) or incoming.exists()
+            if occupied:
+                raise ValidationError({'spouse': "This person already has a spouse."})
+
         # Death date validation - only required if person is deceased
         if not self.is_alive and not self.death_date:
-            raise ValidationError("Death date is required if person is deceased.")
+            raise ValidationError({'death_date': 'Enter a death date for this person.'})
         
         # Clear death info if alive
         if self.is_alive:
             self.death_date = None
             self.death_place = ""
 
+    @transaction.atomic
     def save(self, *args, **kwargs):
+        # Serialize relationship changes within a single family.
+        User.objects.select_for_update().get(pk=self.user_id)
         self.full_clean()
-        is_new = self.pk is None
-        old_spouse_id = None if is_new else Person.objects.filter(pk=self.pk).values_list('spouse_id', flat=True).first()
-        
-        try:
-            super().save(*args, **kwargs)
-        except Exception as e:
-            raise ValidationError(f"Error saving person: {str(e)}")
-        
-        # Handle bidirectional spouse relationship
-        if self.spouse_id != old_spouse_id:
-            # Remove old spouse link if changed
-            if old_spouse_id:
-                try:
-                    old_spouse = Person.objects.get(pk=old_spouse_id)
-                    if old_spouse.spouse_id == self.pk:
-                        old_spouse.spouse = None
-                        old_spouse.save(update_fields=['spouse'])
-                except Person.DoesNotExist:
-                    pass
-            
-            # Create new spouse link if spouse exists
-            if self.spouse_id:
-                try:
-                    spouse = Person.objects.get(pk=self.spouse_id)
-                    if spouse.spouse_id != self.pk:
-                        spouse.spouse = self
-                        spouse.save(update_fields=['spouse'])
-                except Person.DoesNotExist:
-                    pass
-                
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None and 'is_alive' in update_fields and self.is_alive:
+            kwargs['update_fields'] = set(update_fields) | {'death_date', 'death_place'}
+
+        sync_spouse = update_fields is None or bool({'spouse', 'spouse_id'} & set(update_fields))
+        old_spouse_id = Person.objects.filter(pk=self.pk).values_list('spouse_id', flat=True).first()
+        super().save(*args, **kwargs)
+
+        if not sync_spouse:
+            return
+        if old_spouse_id and old_spouse_id != self.spouse_id:
+            Person.objects.filter(pk=old_spouse_id, spouse_id=self.pk).update(spouse=None)
+        if self.spouse_id:
+            Person.objects.filter(pk=self.spouse_id).update(spouse_id=self.pk)
+
     def __str__(self):
         return self.name
 

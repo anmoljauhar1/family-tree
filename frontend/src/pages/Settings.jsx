@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useAuth } from '../context/AuthContext';
+import { useAuth } from '../context/useAuth';
 import { useNavigate } from 'react-router-dom';
 import Navbar from '../components/layout/Navbar';
 import { Bell, Globe, Trash2, Shield, Moon, Sun } from 'lucide-react';
@@ -52,7 +52,7 @@ export default function Settings() {
       console.log('Account deleted for user:', user?.username);
       await logout();
       navigate('/login');
-    } catch (error) {
+    } catch {
       setMessage({ type: 'error', text: 'Failed to delete account. Please try again.' });
     } finally {
       setLoading(false);

@@ -1,48 +1,66 @@
-﻿import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { fetchPersons, deletePerson, fetchDashboardStats } from '../services/api';
+import { getApiErrorMessage } from '../services/apiErrors';
 import PersonForm from '../components/persons/PersonForm';
 import FamilyTree from '../components/tree/FamilyTree';
 import StatsCards from '../components/dashboard/StatsCards';
 import BloodGroupChart from '../components/dashboard/BloodGroupChart';
 import Navbar from '../components/layout/Navbar';
-import { RefreshCw, UserPlus, X } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { LocateFixed, RefreshCw, UserPlus, X } from 'lucide-react';
+
+const emptyMembers = [];
 
 export default function Home() {
-  const [persons, setPersons] = useState([]);
+  const [members, setMembers] = useState(null);
+  const persons = members ?? emptyMembers;
   const [stats, setStats] = useState(null);
   const [editingPerson, setEditingPerson] = useState(null);
+  const [focusedPerson, setFocusedPerson] = useState(null);
   const [showForm, setShowForm] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  const loadData = useCallback(async () => {
+  const [membersError, setMembersError] = useState('');
+  const [statsError, setStatsError] = useState('');
+  const [loadVersion, setLoadVersion] = useState(0);
+
+  const loadData = useCallback(() => {
     setLoading(true);
-    try {
-      const [personsRes, statsRes] = await Promise.all([
-        fetchPersons(),
-        fetchDashboardStats()
-      ]);
-      const personsList = personsRes.data.results || personsRes.data;
-      setPersons(personsList);
-      setStats(statsRes.data);
-    } catch (error) {
-      console.error('Failed to load data:', error);
-    } finally {
-      setLoading(false);
-    }
+    setMembersError('');
+    setStatsError('');
+    setLoadVersion(version => version + 1);
   }, []);
 
   useEffect(() => {
-    loadData();
-    // Set page title
+    const controller = new AbortController();
+    const { signal } = controller;
+    const membersRequest = fetchPersons({ signal })
+      .then(({ data }) => {
+        if (!signal.aborted) setMembers(data.results ?? data);
+      })
+      .catch(error => {
+        if (!signal.aborted) setMembersError(getApiErrorMessage(error, 'Please try again.'));
+      });
+    const statsRequest = fetchDashboardStats({ signal })
+      .then(({ data }) => {
+        if (!signal.aborted) setStats(data);
+      })
+      .catch(error => {
+        if (!signal.aborted) setStatsError(getApiErrorMessage(error, 'Please try again.'));
+      });
+    Promise.all([membersRequest, statsRequest]).finally(() => {
+      if (!signal.aborted) setLoading(false);
+    });
     document.title = 'Home - Family Tree';
-  }, [loadData]);
+    return () => controller.abort();
+  }, [loadVersion]);
 
   const handleDelete = async (id, name) => {
     if (window.confirm(`Delete ${name} and all their relationships?`)) {
       try {
         await deletePerson(id);
-        await loadData();
-      } catch (error) {
+        loadData();
+      } catch {
         alert('Failed to delete person.');
       }
     }
@@ -54,13 +72,10 @@ export default function Home() {
     loadData();
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen w-full bg-gray-50 dark:bg-gray-900 flex items-center justify-center">
-        <RefreshCw className="w-8 h-8 animate-spin text-blue-600" />
-      </div>
-    );
-  }
+  const [searchParams] = useSearchParams();
+  const query = searchParams.get('search')?.trim().toLocaleLowerCase() || '';
+  const visiblePersons = persons.filter(person => person.name.toLocaleLowerCase().includes(query));
+  const treePanel = useRef(null);
 
   return ( <>
     <Navbar />
@@ -81,6 +96,18 @@ export default function Home() {
             </button>
           </div>
 
+          {(membersError || statsError) && (
+            <div className="mb-4 flex items-center justify-between gap-4 rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">
+              <div role="alert">
+                {membersError && <p>Could not load family members. {membersError}</p>}
+                {statsError && <p>Could not load statistics. {statsError}</p>}
+              </div>
+              <button type="button" disabled={loading} onClick={loadData} className="btn-secondary shrink-0">
+                Retry
+              </button>
+            </div>
+          )}
+
           {/* Statistics Cards */}
           {stats && <StatsCards stats={stats} />}
 
@@ -95,6 +122,7 @@ export default function Home() {
                   <X className="w-5 h-5" />
                 </button>
                 <PersonForm
+                  key={editingPerson?.id ?? 'new'}
                   person={editingPerson}
                   persons={persons}
                   onSuccess={handleFormSuccess}
@@ -115,22 +143,26 @@ export default function Home() {
               )}
 
               {/* Person List */}
-              <div className="card">
+              <div className="card" aria-busy={loading && !members}>
                 <div className="p-4 border-b border-gray-200 dark:border-gray-700">
                   <h2 className="text-lg font-semibold text-gray-800 dark:text-white">
                     Family Members
                   </h2>
                   <p className="text-sm text-gray-500 dark:text-gray-400">
-                    {persons.length} people
+                    {members && `${visiblePersons.length} ${visiblePersons.length === 1 ? 'person' : 'people'}`}
                   </p>
+                  {query && <Link to="/Home" className="text-sm text-blue-600 dark:text-blue-400">Clear search</Link>}
                 </div>
                 <ul className="divide-y divide-gray-200 dark:divide-gray-700 max-h-[400px] overflow-y-auto">
-                  {persons.length === 0 ? (
+                  {visiblePersons.length === 0 ? (
                     <li className="p-4 text-gray-500 dark:text-gray-400 text-center">
-                      No family members yet.
+                      {membersError && !members ? 'Family members are unavailable.'
+                        : !members ? 'Loading family members…'
+                        : query ? 'No matching family members.'
+                        : 'No family members yet.'}
                     </li>
                   ) : (
-                    persons.map(p => (
+                    visiblePersons.map(p => (
                       <li key={p.id} className="flex items-center justify-between p-3 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition">
                         <div className="flex items-center space-x-3 min-w-0 flex-1">
                           {p.photo_url ? (
@@ -145,12 +177,22 @@ export default function Home() {
                             </div>
                           )}
                           <div className="min-w-0 flex-1">
-                            <p className="font-medium text-gray-800 dark:text-white truncate">
-                              {p.name}
-                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFocusedPerson({ id: p.id });
+                                treePanel.current?.scrollIntoView({ block: 'nearest' });
+                              }}
+                              title={`Find ${p.name} in the tree`}
+                              aria-label={`Find ${p.name} in the tree`}
+                              className="flex max-w-full items-center gap-1 text-left font-medium text-gray-800 hover:text-blue-600 dark:text-white dark:hover:text-blue-400"
+                            >
+                              <LocateFixed className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                              <span className="truncate">{p.name}</span>
+                            </button>
                             <p className="text-xs text-gray-500 dark:text-gray-400">
                               {p.gender === 'M' ? '♂' : p.gender === 'F' ? '♀' : '⚥'} 
-                              {p.date_of_birth && ` • ${new Date(p.date_of_birth).getFullYear()}`}
+                              {p.date_of_birth && ` • ${p.date_of_birth.slice(0, 4)}`}
                             </p>
                           </div>
                         </div>
@@ -184,7 +226,7 @@ export default function Home() {
             </div>
 
             {/* Right Panel: Family Tree */}
-            <div className="lg:col-span-3">
+            <div ref={treePanel} className="scroll-mt-20 lg:col-span-3">
               <div className="card h-[500px] sm:h-[600px] flex flex-col">
                 <div className="p-4 border-b border-gray-200 dark:border-gray-700 flex justify-between items-center flex-shrink-0">
                   <h2 className="text-lg font-semibold text-gray-800 dark:text-white">
@@ -192,14 +234,24 @@ export default function Home() {
                   </h2>
                   <button
                     onClick={loadData}
+                    disabled={loading}
+                    aria-label="Refresh tree"
                     className="p-2 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-full transition"
                     title="Refresh tree"
                   >
-                    <RefreshCw className="w-4 h-4" />
+                    <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
                   </button>
                 </div>
                 <div className="flex-1 min-h-0">
-                  <FamilyTree persons={persons} />
+                  {persons.length > 0 ? (
+                    <FamilyTree persons={persons} focusedPerson={focusedPerson} onClearFocus={() => setFocusedPerson(null)} />
+                  ) : (
+                    <p role="status" className="flex h-full items-center justify-center p-4 text-center text-sm text-gray-500 dark:text-gray-400">
+                      {!members && membersError ? 'The tree is unavailable. Try refreshing.'
+                        : !members ? 'Loading family tree…'
+                        : 'Add a family member to start your tree.'}
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
